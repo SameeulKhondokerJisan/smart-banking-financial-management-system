@@ -9,7 +9,7 @@ The system also includes authentication, logging, and file-based storage to main
 
 ### Authentication System
 - Admin login with username and password
-- Password hashing for security
+- Passwords stored as djb2 hashes (a simple teaching hash, not secure for real credentials)
 - Automatic administrator initialization
 
 ### Account Management
@@ -60,7 +60,24 @@ System operations are logged including:
 | loans.dat | Loan records |
 | bank_logs.txt | System activity logs |
 
+## Build and Run
+
+Needs a C compiler (gcc or clang).
+
+```bash
+gcc banking_management_system.c -o banking_management_system -lm
+./banking_management_system
+```
+
+On macOS, `-lm` is optional. The program creates its `.dat` data files and log file on first run.
+
+## Project Report
+
+Design and feature walkthrough: [docs/SBFMS-project-report.pdf](docs/SBFMS-project-report.pdf)
+
 ## Default Admin Login
+
+Created automatically on first run.
 
 Username: admin  
 Password: admin123
