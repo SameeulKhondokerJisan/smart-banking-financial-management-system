@@ -1,8 +1,82 @@
 #include <stdio.h>
+#include <limits.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <math.h>
+
+
+/* ===================== INPUT HELPERS ===================== */
+/* Every read takes one whole line, so a wrong entry cannot leave text behind for the next prompt.
+   A line longer than the field is refused and asked for again, never cut short and saved.
+   Windows line endings (\r\n) are accepted. At the end of input (Ctrl+D, or a closed pipe)
+   the program exits instead of looping. */
+
+static void read_line(char *buf, size_t size) {
+    for (;;) {
+        if (!fgets(buf, (int)size, stdin)) {
+            printf("\n");
+            exit(EXIT_SUCCESS);
+        }
+        size_t len = strcspn(buf, "\n");
+        int too_long = 0;
+        if (buf[len] == '\n') {
+            buf[len] = '\0';
+        } else {
+            /* The buffer filled up: the line fits only if its end comes next. */
+            int c = getchar();
+            if (c == '\r') {
+                c = getchar();
+            }
+            if (c != '\n' && c != EOF) {
+                too_long = 1;
+                while ((c = getchar()) != '\n' && c != EOF) {
+                }
+            }
+        }
+        len = strlen(buf);
+        if (len > 0 && buf[len - 1] == '\r') {
+            buf[len - 1] = '\0';
+        }
+        if (!too_long) {
+            return;
+        }
+        printf("Too long (at most %lu characters). Try again: ", (unsigned long)(size - 1));
+    }
+}
+
+static void read_int(int *out) {
+    char buf[64];
+    for (;;) {
+        char *end;
+        read_line(buf, sizeof(buf));
+        errno = 0;
+        long v = strtol(buf, &end, 10);
+        while (*end == ' ' || *end == '\t') end++;
+        if (end != buf && *end == '\0' && errno == 0 && v >= INT_MIN && v <= INT_MAX) {
+            *out = (int)v;
+            return;
+        }
+        printf("Please enter a whole number: ");
+    }
+}
+
+static void read_float(float *out) {
+    char buf[64];
+    for (;;) {
+        char *end;
+        read_line(buf, sizeof(buf));
+        errno = 0;
+        float v = strtof(buf, &end);
+        while (*end == ' ' || *end == '\t') end++;
+        if (end != buf && *end == '\0' && errno == 0) {
+            *out = v;
+            return;
+        }
+        printf("Please enter a number: ");
+    }
+}
 
 /* =========================================================
    SMART BANKING & FINANCIAL TRANSACTION MANAGEMENT SYSTEM
@@ -61,25 +135,33 @@ void logActivity(const char *msg) {
 
 /* ===================== AUTH ===================== */
 
-void initializeAdmin() {
+void initializeAdmin(void) {
     FILE *fp = fopen("bank_users.dat", "rb");
     if (fp) { fclose(fp); return; }
 
     fp = fopen("bank_users.dat", "wb");
+
+    if (!fp) {
+
+        perror("Cannot create bank_users.dat");
+
+        exit(EXIT_FAILURE);
+
+    }
     User admin = {1, "admin", hashPassword("admin123")};
     fwrite(&admin, sizeof(User), 1, fp);
     fclose(fp);
 }
 
-int login() {
+int login(void) {
     char username[30], password[30];
     unsigned long hash;
     User u;
 
     printf("Username: ");
-    scanf("%s", username);
+    read_line(username, sizeof(username));
     printf("Password: ");
-    scanf("%s", password);
+    read_line(password, sizeof(password));
 
     hash = hashPassword(password);
 
@@ -101,22 +183,22 @@ int login() {
 
 /* ===================== ACCOUNT ===================== */
 
-void createAccount() {
+void createAccount(void) {
     FILE *fp = fopen("accounts.dat", "ab");
     if (!fp) return;
 
     Account a;
-    printf("Account Number: "); scanf("%d", &a.account_no);
-    printf("Account Holder Name: "); scanf(" %[^\n]", a.name);
-    printf("Account Type (Savings/Current): "); scanf("%s", a.type);
-    printf("Initial Balance: "); scanf("%f", &a.balance);
+    printf("Account Number: "); read_int(&a.account_no);
+    printf("Account Holder Name: "); read_line(a.name, sizeof(a.name));
+    printf("Account Type (Savings/Current): "); read_line(a.type, sizeof(a.type));
+    printf("Initial Balance: "); read_float(&a.balance);
 
     fwrite(&a, sizeof(Account), 1, fp);
     fclose(fp);
     logActivity("Account created.");
 }
 
-void viewAccounts() {
+void viewAccounts(void) {
     FILE *fp = fopen("accounts.dat", "rb");
     if (!fp) return;
 
@@ -131,17 +213,22 @@ void viewAccounts() {
 
 /* ===================== TRANSACTION ===================== */
 
-void deposit() {
+void deposit(void) {
     FILE *afp = fopen("accounts.dat", "rb+");
     FILE *tfp = fopen("transactions.dat", "ab");
-    if (!afp || !tfp) return;
+    if (!afp || !tfp) {
+        if (afp) fclose(afp);
+        if (tfp) fclose(tfp);
+        printf("Could not open the data files.\n");
+        return;
+    }
 
     int acc;
     float amount;
     Account a;
 
-    printf("Account Number: "); scanf("%d", &acc);
-    printf("Deposit Amount: "); scanf("%f", &amount);
+    printf("Account Number: "); read_int(&acc);
+    printf("Deposit Amount: "); read_float(&amount);
 
     while (fread(&a, sizeof(Account), 1, afp)) {
         if (a.account_no == acc) {
@@ -152,9 +239,9 @@ void deposit() {
             Transaction t;
             t.id = rand() % 100000;
             t.account_no = acc;
-            strcpy(t.type, "Deposit");
+            snprintf(t.type, sizeof(t.type), "%s", "Deposit");
             t.amount = amount;
-            strcpy(t.timestamp, ctime(&(time_t){time(NULL)}));
+            snprintf(t.timestamp, sizeof(t.timestamp), "%s", ctime(&(time_t){time(NULL)}));
 
             fwrite(&t, sizeof(Transaction), 1, tfp);
             printf("Deposit successful.\n");
@@ -167,17 +254,22 @@ void deposit() {
     fclose(tfp);
 }
 
-void withdraw() {
+void withdraw(void) {
     FILE *afp = fopen("accounts.dat", "rb+");
     FILE *tfp = fopen("transactions.dat", "ab");
-    if (!afp || !tfp) return;
+    if (!afp || !tfp) {
+        if (afp) fclose(afp);
+        if (tfp) fclose(tfp);
+        printf("Could not open the data files.\n");
+        return;
+    }
 
     int acc;
     float amount;
     Account a;
 
-    printf("Account Number: "); scanf("%d", &acc);
-    printf("Withdrawal Amount: "); scanf("%f", &amount);
+    printf("Account Number: "); read_int(&acc);
+    printf("Withdrawal Amount: "); read_float(&amount);
 
     while (fread(&a, sizeof(Account), 1, afp)) {
         if (a.account_no == acc) {
@@ -189,9 +281,9 @@ void withdraw() {
                 Transaction t;
                 t.id = rand() % 100000;
                 t.account_no = acc;
-                strcpy(t.type, "Withdrawal");
+                snprintf(t.type, sizeof(t.type), "%s", "Withdrawal");
                 t.amount = amount;
-                strcpy(t.timestamp, ctime(&(time_t){time(NULL)}));
+                snprintf(t.timestamp, sizeof(t.timestamp), "%s", ctime(&(time_t){time(NULL)}));
 
                 fwrite(&t, sizeof(Transaction), 1, tfp);
                 printf("Withdrawal successful.\n");
@@ -209,16 +301,16 @@ void withdraw() {
 
 /* ===================== LOAN ===================== */
 
-void applyLoan() {
+void applyLoan(void) {
     FILE *fp = fopen("loans.dat", "ab");
     if (!fp) return;
 
     Loan l;
-    printf("Loan ID: "); scanf("%d", &l.loan_id);
-    printf("Account Number: "); scanf("%d", &l.account_no);
-    printf("Principal Amount: "); scanf("%f", &l.principal);
-    printf("Interest Rate (%%): "); scanf("%f", &l.interest_rate);
-    printf("Years: "); scanf("%d", &l.years);
+    printf("Loan ID: "); read_int(&l.loan_id);
+    printf("Account Number: "); read_int(&l.account_no);
+    printf("Principal Amount: "); read_float(&l.principal);
+    printf("Interest Rate (%%): "); read_float(&l.interest_rate);
+    printf("Years: "); read_int(&l.years);
 
     l.total_payable = l.principal * pow((1 + l.interest_rate / 100), l.years);
 
@@ -231,7 +323,7 @@ void applyLoan() {
 
 /* ===================== ANALYTICS ===================== */
 
-void transactionAnalytics() {
+void transactionAnalytics(void) {
     FILE *fp = fopen("transactions.dat", "rb");
     if (!fp) return;
 
@@ -271,7 +363,7 @@ void transactionAnalytics() {
 
 /* ===================== MAIN ===================== */
 
-int main() {
+int main(void) {
     initializeAdmin();
 
     printf("=== SMART BANKING SYSTEM ===\n");
@@ -289,7 +381,7 @@ int main() {
         printf("6.Transaction Analytics\n");
         printf("7.Exit\n");
         printf("Choice: ");
-        scanf("%d", &choice);
+        read_int(&choice);
 
         switch (choice) {
             case 1: createAccount(); break;
